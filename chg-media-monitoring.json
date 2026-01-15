@@ -1,0 +1,184 @@
+{
+  "name": "CHG Media Monitoring",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 6 * * 1"
+            }
+          ]
+        }
+      },
+      "name": "Schedule: Monday 6am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// All CHG brands with variations\nconst brandSearches = [\n  {\n    brand: \"CHG Healthcare\",\n    search_query: '\"CHG Healthcare\" OR \"CHG Healthcare Services\"'\n  },\n  {\n    brand: \"Weatherby Healthcare\",\n    search_query: '\"Weatherby Healthcare\"'\n  },\n  {\n    brand: \"CareerMD\",\n    search_query: 'CareerMD OR \"Career MD\"'\n  },\n  {\n    brand: \"CompHealth\",\n    search_query: 'CompHealth OR \"Comp Health\"'\n  },\n  {\n    brand: \"Locumsmart\",\n    search_query: 'Locumsmart OR LocumsMart'\n  },\n  {\n    brand: \"Locumstory\",\n    search_query: 'Locumstory OR \"Locum Story\"'\n  },\n  {\n    brand: \"Modio Health\",\n    search_query: '\"Modio Health\"'\n  },\n  {\n    brand: \"Making a Difference Foundation\",\n    search_query: '\"Making a Difference Foundation\" CHG'\n  },\n  {\n    brand: \"Global Medical Staffing\",\n    search_query: '\"Global Medical Staffing\"'\n  }\n];\n\nreturn brandSearches.map(b => ({\n  json: {\n    brand_name: b.brand,\n    search_query: b.search_query\n  }\n}));"
+      },
+      "name": "Generate Brand Searches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://serpapi.com/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "engine",
+              "value": "google"
+            },
+            {
+              "name": "q",
+              "value": "={{ $json.search_query }}"
+            },
+            {
+              "name": "tbm",
+              "value": "nws"
+            },
+            {
+              "name": "tbs",
+              "value": "qdr:w"
+            },
+            {
+              "name": "api_key",
+              "value": "YOUR_SERPAPI_KEY_HERE"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "SerpAPI Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the brand name from the input and news results\nconst brandName = $('Generate Brand Searches').item.json.brand_name;\nconst newsResults = $input.item.json.news_results || [];\n\n// Return each news item with the brand name attached\nreturn newsResults.map(article => ({\n  json: {\n    ...article,\n    search_brand: brandName\n  }\n}));"
+      },
+      "name": "Split and Add Brand",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.link }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Filter Valid Articles",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "YOUR_CLAUDE_API_KEY_HERE"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-20250514\",\n  \"max_tokens\": 2000,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are a media analyst for CHG Healthcare. Analyze this article and provide structured JSON output.\\n\\nARTICLE:\\nHeadline: {{ $json.title }}\\nPublication: {{ $json.source }}\\nDate: {{ $json.date }}\\nSnippet: {{ $json.snippet }}\\nURL: {{ $json.link }}\\nSearch Brand: {{ $json.search_brand }}\\n\\nCHG BRANDS TO TRACK:\\n- CHG Healthcare\\n- Weatherby Healthcare\\n- CareerMD\\n- CompHealth\\n- Locumsmart\\n- Locumstory\\n- Modio Health\\n- Making a Difference Foundation\\n- Global Medical Staffing\\n\\nTHOUGHT LEADERS:\\n- Bill Heller (COO)\\n- Leslie Snavely (CEO)\\n- Theresa O'Leary (CIO)\\n\\nPUBLICATION TIERS:\\nTier 1 (10 points): Forbes, Fortune, WSJ, NYT, CNBC, HBR, Business Insider\\nTier 2 (5 points): Becker's, Fierce Healthcare, Health Leaders, HIT Consultant, HIStalk, MedCity News, Modern Healthcare\\nTier 3 (1 point): All others\\n\\nRESPOND IN JSON FORMAT ONLY:\\n{\\n  \\\"brands_detected\\\": [{\\\"name\\\": \\\"...\\\", \\\"prominence\\\": 1-5}],\\n  \\\"primary_brand\\\": \\\"...\\\",\\n  \\\"sentiment\\\": {\\\"overall\\\": \\\"Positive/Neutral/Negative\\\", \\\"confidence\\\": 0-100},\\n  \\\"topic\\\": \\\"...\\\",\\n  \\\"spokesperson\\\": {\\\"name\\\": \\\"...\\\", \\\"title\\\": \\\"...\\\"},\\n  \\\"relevance\\\": {\\\"score\\\": 0-100, \\\"flag_for_review\\\": true/false},\\n  \\\"media_value\\\": 1/5/10,\\n  \\\"article_type\\\": \\\"News Article/Press Release/Feature/etc\\\"\\n}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "name": "Claude Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get original article data\nconst article = $('Filter Valid Articles').item.json;\n\n// Get Claude's response\nconst claudeResponse = $input.item.json;\n\n// Parse Claude's JSON from the response\nlet analysis;\ntry {\n  const content = claudeResponse.content[0].text;\n  const jsonMatch = content.match(/\\{[\\s\\S]*\\}/);\n  analysis = JSON.parse(jsonMatch[0]);\n} catch (e) {\n  // Fallback if parsing fails\n  analysis = {\n    brands_detected: [{name: article.search_brand, prominence: 3}],\n    primary_brand: article.search_brand,\n    sentiment: {overall: 'Neutral', confidence: 50},\n    topic: 'Healthcare Staffing',\n    spokesperson: {name: '', title: ''},\n    relevance: {score: 50, flag_for_review: true},\n    media_value: 1,\n    article_type: 'News Article'\n  };\n}\n\n// Format for Google Sheets\nreturn {\n  json: {\n    client: 'CHG',\n    date: article.date || new Date().toISOString().split('T')[0],\n    headline: article.title,\n    publication: article.source,\n    url: article.link,\n    mention_type: analysis.article_type,\n    media_value: analysis.media_value,\n    spokesperson: analysis.spokesperson?.name || '',\n    topic: analysis.topic,\n    sentiment: analysis.sentiment?.overall || 'Neutral',\n    muckrack_score: analysis.relevance?.score || 0,\n    campaign: '',\n    brands_mentioned: analysis.brands_detected?.map(b => b.name).join(', ') || article.search_brand,\n    primary_brand: analysis.primary_brand || article.search_brand,\n    search_term: article.search_brand,\n    snippet: article.snippet\n  }\n};"
+      },
+      "name": "Format Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1450, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID_HERE",
+          "mode": "id"
+        },
+        "sheetName": "Media Monitoring",
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "name": "Append to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1650, 300]
+    }
+  ],
+  "connections": {
+    "Schedule: Monday 6am": {
+      "main": [[{"node": "Generate Brand Searches", "type": "main", "index": 0}]]
+    },
+    "Generate Brand Searches": {
+      "main": [[{"node": "SerpAPI Search", "type": "main", "index": 0}]]
+    },
+    "SerpAPI Search": {
+      "main": [[{"node": "Split and Add Brand", "type": "main", "index": 0}]]
+    },
+    "Split and Add Brand": {
+      "main": [[{"node": "Filter Valid Articles", "type": "main", "index": 0}]]
+    },
+    "Filter Valid Articles": {
+      "main": [[{"node": "Claude Analysis", "type": "main", "index": 0}]]
+    },
+    "Claude Analysis": {
+      "main": [[{"node": "Format Data", "type": "main", "index": 0}]]
+    },
+    "Format Data": {
+      "main": [[{"node": "Append to Google Sheets", "type": "main", "index": 0}]]
+    }
+  }
+}
